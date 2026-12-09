@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; form-action 'none'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; script-src 'self';" />
+  <title>vantage — Architectural Single-Photo 3D Reconstruction Studio</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/app.css" />
+</head>
+<body>
+  <div id="stageRoot" class="stage-root">
+    <!-- Layer 0: Hardware WebGL2 Projective-Texture 3D Studio -->
+    <canvas id="glCanvas"></canvas>
+    <!-- Layer 1: Calibrated Photo Overlay, Horizon, Push/Pull 3D Extruder & 4x Loupe -->
+    <canvas id="overlayCanvas"></canvas>
+
+    <!-- Floating Architectural Paper Top Navigation -->
+    <header class="hud-top">
+      <div class="paper pill-brand">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M12 2.5L21 7.5V16.5L12 21.5L3 16.5V7.5L12 2.5Z" stroke="#141413" stroke-width="1.75" stroke-linejoin="round"/>
+          <path d="M12 12L21 7.5M12 12V21.5M12 12L3 7.5" stroke="#0047ff" stroke-width="1.75" stroke-linejoin="round"/>
+          <circle cx="12" cy="12" r="2.2" fill="#e63b19"/>
+        </svg>
+        <span class="brand-name">vantage</span>
+        <span class="sep"></span>
+        <label class="paper-btn" for="photoUploadInput">Open Photo<input id="photoUploadInput" type="file" accept="image/*" hidden /></label>
+        <select id="sceneSelect" class="paper-select" aria-label="Calibration stage">
+          <option value="loft">Loft Interior</option>
+          <option value="facade">Tower Exterior</option>
+        </select>
+      </div>
+
+      <nav class="paper pill-modes" role="tablist">
+        <button class="mode-tab active" data-mode="calibrate" type="button">1 · Calibrate</button>
+        <button class="mode-tab" data-mode="measure" type="button">2 · Measure</button>
+        <button class="mode-tab" data-mode="build" type="button">3 · Push / Pull 3D</button>
+        <button class="mode-tab" data-mode="orbit" type="button">4 · 3D Orbit</button>
+        <button class="mode-tab" data-mode="texture" type="button">5 · Un-warp</button>
+        <button class="mode-tab" data-mode="export" type="button">Export</button>
+      </nav>
+
+      <div class="paper pill-telemetry mono" id="telemetryPill">
+        <span id="telFocal">26.0mm</span>
+        <span class="dot-sep">/</span>
+        <span id="telFov">FOV 44.2°</span>
+        <span class="dot-sep">/</span>
+        <span id="telHeight">H 1.56m</span>
+        <span class="dot-sep">/</span>
+        <span id="telSolver" class="cobalt-tag">3-Point</span>
+      </div>
+    </header>
+
+    <!-- Live Top-Down Architectural Blueprint Radar (Bottom-Right) -->
+    <aside id="radarPanel" class="paper radar-card">
+      <div class="radar-head">
+        <strong>Plan Blueprint</strong>
+        <span id="radarScaleLbl" class="mono muted-xs">1m Grid</span>
+      </div>
+      <div class="radar-stage">
+        <canvas id="planCanvas"></canvas>
+      </div>
+    </aside>
+
+    <!-- Floating Texture Extraction Card (Visible only in Mode 5) -->
+    <aside id="textureFloatingCard" class="paper float-card hidden">
+      <div class="float-head">
+        <strong>Rectified Texture</strong>
+        <span id="texDimsLbl" class="mono muted-xs">640 × 640</span>
+      </div>
+      <div class="tex-preview-wrap">
+        <img id="texPreviewImg" alt="Straightened surface texture" />
+      </div>
+      <p class="card-tip">Drag the 4 cobalt corner handles onto any slanted wall, poster, floor rug, or facade sign.</p>
+      <button id="downloadTexBtn" class="btn-cobalt full-w" type="button">Download Flat PNG</button>
+    </aside>
+
+    <!-- Floating Export Modal -->
+    <section id="exportModal" class="paper export-modal hidden">
+      <div class="export-head">
+        <div class="export-tabs" id="exportTabBar">
+          <button class="exp-tab active" data-exp="svg" type="button">Floorplan (.svg)</button>
+          <button class="exp-tab" data-exp="blender" type="button">Blender Camera (.py)</button>
+          <button class="exp-tab" data-exp="obj" type="button">Wavefront (.obj)</button>
+          <button class="exp-tab" data-exp="json" type="button">Optics Matrix (.json)</button>
+        </div>
+        <div class="export-acts">
+          <button id="copyExportBtn" class="paper-btn" type="button">Copy</button>
+          <button id="dlExportBtn" class="btn-cobalt" type="button">Download File</button>
+        </div>
+      </div>
+      <pre id="exportPre" class="export-pre mono"></pre>
+    </section>
+
+    <!-- Bottom Floating Drafting Dock -->
+    <footer class="hud-bottom">
+      <!-- Dock 1: Calibrate -->
+      <div id="dockCalibrate" class="paper dock-bar">
+        <button id="toggleGuidesBtn" class="dock-chip active" type="button">Vanishing Axes</button>
+        <button id="toggleGridBtn" class="dock-chip active" type="button">1m Floor Grid</button>
+        <span class="sep"></span>
+        <label class="dock-field">
+          <span>Ref Length</span>
+          <input id="scaleMetersInput" class="num-in mono" type="number" step="0.05" min="0.05" max="200" value="2.04" />
+          <span>m</span>
+        </label>
+        <div class="seg-inline" id="scaleModeSwitch">
+          <button class="seg-btn active" data-sm="vertical" type="button">Vertical Z</button>
+          <button class="seg-btn" data-sm="ground" type="button">Ground</button>
+        </div>
+        <span id="hintLabel" class="dock-hint">Drag nodes for 4× loupe · Drop/Ctrl+V any photo</span>
+      </div>
+
+      <!-- Dock 2: Measure -->
+      <div id="dockMeasure" class="paper dock-bar hidden">
+        <div class="seg-inline" id="measureToolSwitch">
+          <button class="seg-btn active" data-mt="ground" type="button">Floor Span</button>
+          <button class="seg-btn" data-mt="vertical" type="button">Vertical Height</button>
+        </div>
+        <span class="sep"></span>
+        <button id="clearMeasuresBtn" class="dock-chip" type="button">Clear Pins</button>
+        <span id="measureStatusLbl" class="dock-hint">Click A then B directly on photograph to measure meters</span>
+      </div>
+
+      <!-- Dock 3: Push / Pull 3D Volume Builder -->
+      <div id="dockBuild" class="paper dock-bar hidden">
+        <div class="seg-inline" id="buildToolSwitch">
+          <button class="seg-btn active" data-bt="extrude" type="button">Draw &amp; Extrude Box</button>
+          <button class="seg-btn" data-bt="sofa" type="button">Fit Sofa (2.2m)</button>
+          <button class="seg-btn" data-bt="desk" type="button">Fit Desk (1.6m)</button>
+        </div>
+        <span class="sep"></span>
+        <button id="undoBoxBtn" class="dock-chip" type="button">Undo Volume</button>
+        <span id="buildStatusLbl" class="dock-hint">Click 2 floor corners, then pull mouse UP to set Z height</span>
+      </div>
+
+      <!-- Dock 4: WebGL2 3D Orbit -->
+      <div id="dockOrbit" class="paper dock-bar hidden">
+        <div class="seg-inline" id="shaderModeSwitch">
+          <button class="seg-btn active" data-rm="0" type="button">Projected Photo</button>
+          <button class="seg-btn" data-rm="1" type="button">Architectural Clay</button>
+          <button class="seg-btn" data-rm="2" type="button">Cobalt Wire</button>
+        </div>
+        <span class="sep"></span>
+        <button id="snapPhotoViewBtn" class="dock-chip" type="button">Match Photo POV</button>
+        <button id="toggleWireBtn" class="dock-chip active" type="button">CAD Edges</button>
+        <span class="dock-hint">Drag to orbit in 3D · Shift+Drag pan · Scroll zoom</span>
+      </div>
+
+      <!-- Dock 5: Texture Rectification -->
+      <div id="dockTexture" class="paper dock-bar hidden">
+        <label class="dock-field">
+          <span>Aspect (W/H)</span>
+          <input id="texAspectInput" class="num-in mono" type="number" step="0.1" min="0.2" max="5" value="0.92" />
+        </label>
+        <span class="sep"></span>
+        <button id="resetQuadBtn" class="dock-chip" type="button">Reset Quad</button>
+        <span class="dock-hint">Align 4 corners to extract fronto-parallel PNG texture</span>
+      </div>
+    </footer>
+  </div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
